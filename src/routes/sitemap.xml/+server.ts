@@ -2,8 +2,7 @@ import type { RequestHandler } from "./$types";
 import { citySlug } from "$lib/slug";
 import { indexableCities } from "$lib/server/speeds";
 import plans from "$lib/data/plans.json";
-
-const ORIGIN = "https://cape.rip";
+import { siteOrigin } from "$lib/server/origin";
 
 const STATIC_PAGES = [
   "/",
@@ -14,14 +13,15 @@ const STATIC_PAGES = [
   "/compare",
 ];
 
-function entry(path: string, lastmod?: string): string {
+function entry(origin: string, path: string, lastmod?: string): string {
   const modified = lastmod ? `\n    <lastmod>${lastmod}</lastmod>` : "";
   return `  <url>
-    <loc>${ORIGIN}${path}</loc>${modified}
+    <loc>${origin}${path}</loc>${modified}
   </url>`;
 }
 
 export const GET: RequestHandler = async ({ setHeaders }) => {
+  const ORIGIN = siteOrigin();
   const cities = await indexableCities().catch(() => []);
   const latest = cities
     .map((c) => c.updatedAt)
@@ -30,13 +30,13 @@ export const GET: RequestHandler = async ({ setHeaders }) => {
 
   const urls = [
     ...STATIC_PAGES.map((path) =>
-      entry(path, path === "/speeds" ? latest : undefined),
+      entry(ORIGIN, path, path === "/speeds" ? latest : undefined),
     ),
     ...Object.keys(plans)
       .filter((slug) => slug !== "cape")
-      .map((slug) => entry(`/compare/cape-vs-${slug}`)),
+      .map((slug) => entry(ORIGIN, `/compare/cape-vs-${slug}`)),
     ...cities.map((c) =>
-      entry(`/speeds/${citySlug(c.city, c.state)}`, c.updatedAt),
+      entry(ORIGIN, `/speeds/${citySlug(c.city, c.state)}`, c.updatedAt),
     ),
   ];
 

@@ -56,6 +56,10 @@ npx wrangler secret put PUBLIC_SPEEDTEST_URL   # e.g. https://speed.cape.rip
 `PUBLIC_SPEEDTEST_URL` is also read at build time for the CSP `connect-src`;
 set it in the build environment too (see the GitHub Actions workflow).
 
+`PUBLIC_ORIGIN` (optional) changes the host used in `sitemap.xml` and
+IndexNow; it defaults to `https://cape.rip`. The page canonical/OG tags are
+still branded for cape.rip and would need editing for a new domain.
+
 ### 4. Apply migrations and deploy
 
 ```sh

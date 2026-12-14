@@ -1,8 +1,7 @@
 import { env } from "$env/dynamic/private";
+import { siteOrigin } from "$lib/server/origin";
 
 const ENDPOINT = "https://api.indexnow.org/indexnow";
-const ORIGIN = "https://cape.rip";
-
 export function indexNowKey(): string | null {
   return env.INDEXNOW_KEY || null;
 }
@@ -10,6 +9,7 @@ export function indexNowKey(): string | null {
 export function submitUrls(paths: string[]): void {
   const key = indexNowKey();
   if (!key || paths.length === 0) return;
+  const ORIGIN = siteOrigin();
 
   void fetch(ENDPOINT, {
     method: "POST",
