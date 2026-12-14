@@ -16,7 +16,6 @@ import type {
 } from "$lib/types";
 
 const HOST = "https://cape-status.trust.pagerduty.com";
-const REFRESH_MS = 60_000;
 const MAX_INCIDENTS = 10;
 const DAY_MS = 24 * 60 * 60 * 1000;
 const WINDOW_MS = 85 * DAY_MS;
@@ -45,14 +44,48 @@ const SMOOTH = /smooth|operational|all systems|no .*issues/i;
 
 let snapshot: StatusData | null = null;
 let inflight: Promise<StatusData> | null = null;
-let timer: NodeJS.Timeout | null = null;
 
-// idempotent
-export function startStatusRefresh(): void {
-  if (timer) return;
-  timer = setInterval(() => void refresh(), REFRESH_MS);
-  timer.unref?.();
-  void refresh();
+// Workers isolates are short-lived, so a module-level snapshot is not enough.
+// Cache API keeps the last good snapshot across isolates for 60 seconds.
+const CACHE_KEY = "https://status-cache.cape.rip/snapshot.json";
+
+type EdgeCache = {
+  match(key: string): Promise<Response | null>;
+  put(key: string, response: Response): Promise<void>;
+};
+
+function edgeCache(): EdgeCache | null {
+  const store = caches as unknown as { default?: EdgeCache };
+  return store.default ?? null;
+}
+
+async function readCache(): Promise<StatusData | null> {
+  try {
+    const cache = edgeCache();
+    if (!cache) return null;
+    const res = await cache.match(CACHE_KEY);
+    return res ? ((await res.json()) as StatusData) : null;
+  } catch {
+    return null;
+  }
+}
+
+async function writeCache(data: StatusData): Promise<void> {
+  try {
+    const cache = edgeCache();
+    if (!cache) return;
+    await cache.put(
+      CACHE_KEY,
+      new Response(JSON.stringify(data), {
+        headers: {
+          "content-type": "application/json",
+          "cache-control": "public, max-age=60",
+        },
+      }),
+    );
+  } catch {
+    // Cache API unavailable (plain Node dev): keep the in-memory snapshot.
+  }
 }
 
 function refresh(): Promise<StatusData> {
@@ -63,6 +96,7 @@ function refresh(): Promise<StatusData> {
       checkedAt: new Date().toISOString(),
     };
     snapshot = data;
+    void writeCache(data);
     return data;
   })()
     .catch(() => snapshot ?? EMPTY)
@@ -73,7 +107,13 @@ function refresh(): Promise<StatusData> {
 }
 
 export async function getStatus(): Promise<StatusData> {
-  return snapshot ?? refresh();
+  if (snapshot) return snapshot;
+  const cached = await readCache();
+  if (cached) {
+    snapshot = cached;
+    return cached;
+  }
+  return refresh();
 }
 
 export function footerStatus(): FooterStatus {

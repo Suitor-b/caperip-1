@@ -1,4 +1,4 @@
-import adapter from "@sveltejs/adapter-node";
+import adapter from "@sveltejs/adapter-cloudflare";
 import { vitePreprocess } from "@sveltejs/vite-plugin-svelte";
 
 const TURNSTILE = "https://challenges.cloudflare.com";
@@ -11,7 +11,10 @@ const speedtest = process.env.PUBLIC_SPEEDTEST_URL
 export default {
   preprocess: vitePreprocess(),
   kit: {
-    adapter: adapter(),
+    adapter: adapter({
+      config: "wrangler.jsonc",
+      platformProxy: { configPath: "wrangler.jsonc", persist: true },
+    }),
     csp: {
       directives: {
         "default-src": ["self"],

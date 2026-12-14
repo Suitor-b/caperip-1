@@ -5,7 +5,9 @@ import { speedReports } from "$lib/server/db/schema";
 import { MIN_INDEXABLE_REPORTS, topCities } from "$lib/server/speeds";
 import { RECENT_MIN_REPORTS, RECENT_WINDOW_MONTHS } from "$lib/constants";
 
-const RECENT = sql`created_at > now() - interval '${sql.raw(String(RECENT_WINDOW_MONTHS))} months'`;
+const RECENT = sql`created_at > (strftime('%s', 'now', ${sql.raw(
+  `'-${RECENT_WINDOW_MONTHS} months'`,
+)}) * 1000)`;
 import type { PageServerLoad } from "./$types";
 
 function titleCase(str: string): string {
@@ -36,20 +38,20 @@ export const load: PageServerLoad = async ({ params }) => {
 
   const statsRows = await db
     .select({
-      count: sql<number>`count(*)::int`,
-      recentCount: sql<number>`count(*) filter (where ${RECENT})::int`,
-      allDown: sql<number>`round(avg(down_mbps))::int`,
-      allUp: sql<number>`round(avg(up_mbps))::int`,
-      allPing: sql<number>`round(avg(ping_ms))::int`,
+      count: sql<number>`count(*)`,
+      recentCount: sql<number>`coalesce(sum(case when ${RECENT} then 1 else 0 end), 0)`,
+      allDown: sql<number>`cast(round(avg(down_mbps)) as integer)`,
+      allUp: sql<number>`cast(round(avg(up_mbps)) as integer)`,
+      allPing: sql<number>`cast(round(avg(ping_ms)) as integer)`,
       recentDown: sql<
         number | null
-      >`round(avg(down_mbps) filter (where ${RECENT}))::int`,
+      >`cast(round(avg(case when ${RECENT} then down_mbps end)) as integer)`,
       recentUp: sql<
         number | null
-      >`round(avg(up_mbps) filter (where ${RECENT}))::int`,
+      >`cast(round(avg(case when ${RECENT} then up_mbps end)) as integer)`,
       recentPing: sql<
         number | null
-      >`round(avg(ping_ms) filter (where ${RECENT}))::int`,
+      >`cast(round(avg(case when ${RECENT} then ping_ms end)) as integer)`,
     })
     .from(speedReports)
     .where(condition);
@@ -88,41 +90,50 @@ export const load: PageServerLoad = async ({ params }) => {
     db
       .select({
         timeBucket: speedReports.timeBucket,
-        avgDown: sql<number>`round(avg(down_mbps)::numeric, 1)`,
-        avgUp: sql<number>`round(avg(up_mbps)::numeric, 1)`,
-        avgPing: sql<number>`round(avg(ping_ms))::int`,
-        count: sql<number>`count(*)::int`,
+        avgDown: sql<number>`round(avg(down_mbps), 1)`,
+        avgUp: sql<number>`round(avg(up_mbps), 1)`,
+        avgPing: sql<number>`cast(round(avg(ping_ms)) as integer)`,
+        count: sql<number>`count(*)`,
       })
       .from(speedReports)
       .where(scope)
       .groupBy(speedReports.timeBucket),
     db
       .select({
-        day: sql<string>`to_char(created_at::date, 'YYYY-MM-DD')`,
-        avgDown: sql<number>`round(avg(down_mbps)::numeric, 1)`,
-        avgUp: sql<number>`round(avg(up_mbps)::numeric, 1)`,
-        count: sql<number>`count(*)::int`,
+        day: sql<string>`strftime('%Y-%m-%d', created_at / 1000, 'unixepoch')`,
+        avgDown: sql<number>`round(avg(down_mbps), 1)`,
+        avgUp: sql<number>`round(avg(up_mbps), 1)`,
+        count: sql<number>`count(*)`,
       })
       .from(speedReports)
-      .where(and(condition, sql`created_at > now() - interval '30 days'`))
-      .groupBy(sql`created_at::date`)
-      .orderBy(sql`created_at::date`),
+      .where(
+        and(
+          condition,
+          sql`created_at > (strftime('%s', 'now', '-30 days') * 1000)`,
+        ),
+      )
+      .groupBy(sql`strftime('%Y-%m-%d', created_at / 1000, 'unixepoch')`)
+      .orderBy(sql`strftime('%Y-%m-%d', created_at / 1000, 'unixepoch')`),
     db
       .select({
-        weekday: sql<number>`extract(dow from created_at)::int`,
-        avgDown: sql<number>`round(avg(down_mbps)::numeric, 1)`,
-        avgUp: sql<number>`round(avg(up_mbps)::numeric, 1)`,
-        count: sql<number>`count(*)::int`,
+        weekday: sql<number>`cast(strftime('%w', created_at / 1000, 'unixepoch') as integer)`,
+        avgDown: sql<number>`round(avg(down_mbps), 1)`,
+        avgUp: sql<number>`round(avg(up_mbps), 1)`,
+        count: sql<number>`count(*)`,
       })
       .from(speedReports)
       .where(scope)
-      .groupBy(sql`extract(dow from created_at)::int`)
-      .orderBy(sql`extract(dow from created_at)::int`),
+      .groupBy(
+        sql`cast(strftime('%w', created_at / 1000, 'unixepoch') as integer)`,
+      )
+      .orderBy(
+        sql`cast(strftime('%w', created_at / 1000, 'unixepoch') as integer)`,
+      ),
     db
       .select({
         device: sql<string>`coalesce(nullif(device, ''), 'Unknown')`,
-        count: sql<number>`count(*)::int`,
-        avgDown: sql<number>`round(avg(down_mbps)::numeric, 1)`,
+        count: sql<number>`count(*)`,
+        avgDown: sql<number>`round(avg(down_mbps), 1)`,
       })
       .from(speedReports)
       .where(scope)

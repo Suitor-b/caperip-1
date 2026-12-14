@@ -1,31 +1,31 @@
-import { env } from "$env/dynamic/private";
-import { drizzle } from "drizzle-orm/postgres-js";
-import postgres from "postgres";
+import type { D1Database } from "@cloudflare/workers-types";
+import { drizzle } from "drizzle-orm/d1";
 import * as schema from "./schema";
 
-let _db: ReturnType<typeof drizzle<typeof schema>> | null = null;
+type Db = ReturnType<typeof drizzle<typeof schema>>;
 
-function getDb() {
-  if (_db) return _db;
-  if (!env.DATABASE_URL) throw new Error("DATABASE_URL is required");
-  // bounded timeouts so a dead or stalled connection fails fast instead of
-  // holding requests open until the edge gives up with a 504
-  const client = postgres(env.DATABASE_URL, {
-    max: 10,
-    connect_timeout: 10,
-    idle_timeout: 60,
-    max_lifetime: 60 * 30,
-    connection: { statement_timeout: 10_000 },
-  });
-  _db = drizzle(client, { schema });
+let binding: D1Database | null = null;
+let _db: Db | null = null;
+
+// Called from hooks.server.ts on every request with the platform D1 binding.
+// Drizzle's D1 adapter is cheap, but we still memoize per isolate.
+export function bindDb(database: D1Database): void {
+  if (binding === database && _db) return;
+  binding = database;
+  _db = null;
+}
+
+export function getDb(): Db {
+  if (!binding) throw new Error("D1 binding is not initialized");
+  _db ??= drizzle(binding, { schema });
   return _db;
 }
 
-// lazy so importing this doesn't need DATABASE_URL at build time
-export const db = new Proxy({} as ReturnType<typeof drizzle<typeof schema>>, {
+// lazy so importing this doesn't need a binding at build time
+export const db = new Proxy({} as Db, {
   get(_target, prop) {
     const real = getDb();
-    const value = real[prop as keyof typeof real];
+    const value = real[prop as keyof Db];
     return typeof value === "function" ? value.bind(real) : value;
   },
 });

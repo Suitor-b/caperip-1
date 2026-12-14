@@ -1,32 +1,35 @@
-import { and, eq, lt, sql } from "drizzle-orm";
+import { and, eq, gt, lt, sql } from "drizzle-orm";
 import { db } from "./db";
 import { codes } from "./db/schema";
 import type { Code } from "./db/schema";
-
-const ACTIVE = and(eq(codes.status, "active"), sql`${codes.expiresAt} > now()`);
 
 const IMPRESSION_CAP = 10;
 const REPORT_CAP = 10;
 const CLAIM_CAP = 5;
 
 export async function pickCode(excludeId?: number): Promise<Code | null> {
-  const rows = await db
-    .select()
-    .from(codes)
-    .where(
-      excludeId == null
-        ? ACTIVE
-        : and(ACTIVE, sql`${codes.id} <> ${excludeId}`),
-    )
-    .orderBy(
-      sql`-ln(random())
-        * (LEAST(${codes.impressions}, ${IMPRESSION_CAP}) + 1)
-        * (LEAST(${codes.reportCount}, ${REPORT_CAP}) + 1)
-        * (LEAST(${codes.claimedCount}, ${CLAIM_CAP}) + 1)`,
-    )
-    .limit(1);
+  const active = and(eq(codes.status, "active"), gt(codes.expiresAt, new Date()));
+  const rows = await db.select().from(codes).where(active);
 
-  return rows[0] ?? null;
+  // Weighted random without PostgreSQL's ln()/random(): the original sampled
+  // key = -ln(U) * weight, where a lower key wins. Reproduce it in JS, which
+  // also keeps the query simple for D1.
+  let best: Code | null = null;
+  let bestKey = Number.POSITIVE_INFINITY;
+  for (const row of rows) {
+    if (excludeId != null && row.id === excludeId) continue;
+    const weight =
+      (Math.min(row.impressions, IMPRESSION_CAP) + 1) *
+      (Math.min(row.reportCount, REPORT_CAP) + 1) *
+      (Math.min(row.claimedCount, CLAIM_CAP) + 1);
+    const u = Math.random() || Number.EPSILON;
+    const key = -Math.log(u) * weight;
+    if (key < bestKey) {
+      bestKey = key;
+      best = row;
+    }
+  }
+  return best;
 }
 
 export async function poolStats(): Promise<{
@@ -35,13 +38,13 @@ export async function poolStats(): Promise<{
 }> {
   const rows = await db
     .select({
-      count: sql<number>`count(*)::int`,
+      count: sql<number>`count(*)`,
       updatedAt: sql<
         string | null
-      >`to_char(max(${codes.submittedAt}) at time zone 'utc', 'YYYY-MM-DD"T"HH24:MI:SS"Z"')`,
+      >`strftime('%Y-%m-%dT%H:%M:%SZ', max(${codes.submittedAt}) / 1000, 'unixepoch')`,
     })
     .from(codes)
-    .where(ACTIVE);
+    .where(and(eq(codes.status, "active"), gt(codes.expiresAt, new Date())));
   return { count: rows[0]?.count ?? 0, updatedAt: rows[0]?.updatedAt ?? null };
 }
 
@@ -60,5 +63,5 @@ export async function bumpClaim(codeId: number): Promise<void> {
 }
 
 export async function sweepExpired(): Promise<void> {
-  await db.delete(codes).where(lt(codes.expiresAt, sql`now()`));
+  await db.delete(codes).where(lt(codes.expiresAt, new Date()));
 }

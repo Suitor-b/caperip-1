@@ -2,7 +2,12 @@
 
 ## Deployment
 
-The Cloudflare Worker (`worker/`) is deployed separately from the main SvelteKit app. When any file in `worker/` is modified, remind the user to run `make deploy-worker` before or after deploying the main app. Changes to the SvelteKit app alone do not require a worker redeploy.
+The main app deploys to Cloudflare Workers with `npm run deploy` (D1 binding
+`DB`; schema changes need `npm run db:migrate:remote`). The speed-test Worker
+(`worker/`) is deployed separately with `make deploy-worker`. When any file in
+`worker/` is modified, remind the user to redeploy the worker; changes to the
+SvelteKit app alone do not require a worker redeploy. GitHub Actions deploys the
+main app on pushes to `main` (`.github/workflows/deploy-cloudflare.yml`).
 
 ## Cape Cellular - Current Facts (as of May 2026)
 

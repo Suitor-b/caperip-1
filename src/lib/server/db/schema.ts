@@ -1,24 +1,25 @@
+import { sql } from "drizzle-orm";
 import {
   index,
   integer,
-  pgTable,
   real,
-  serial,
+  sqliteTable,
   text,
-  timestamp,
   uniqueIndex,
-  varchar,
-} from "drizzle-orm/pg-core";
+} from "drizzle-orm/sqlite-core";
 
-export const codes = pgTable(
+// D1 stores timestamps as integer milliseconds.
+const nowMs = sql`(unixepoch() * 1000)`;
+
+export const codes = sqliteTable(
   "codes",
   {
-    id: serial("id").primaryKey(),
-    code: varchar("code", { length: 16 }).notNull(),
-    submittedAt: timestamp("submitted_at", { withTimezone: true })
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    code: text("code").notNull(),
+    submittedAt: integer("submitted_at", { mode: "timestamp_ms" })
       .notNull()
-      .defaultNow(),
-    expiresAt: timestamp("expires_at", { withTimezone: true }).notNull(),
+      .default(nowMs),
+    expiresAt: integer("expires_at", { mode: "timestamp_ms" }).notNull(),
     impressions: integer("impressions").notNull().default(0),
     claimedCount: integer("claimed_count").notNull().default(0),
     reportCount: integer("report_count").notNull().default(0),
@@ -31,60 +32,56 @@ export const codes = pgTable(
   }),
 );
 
-export const reports = pgTable(
+export const reports = sqliteTable(
   "reports",
   {
-    id: serial("id").primaryKey(),
+    id: integer("id").primaryKey({ autoIncrement: true }),
     codeId: integer("code_id")
       .notNull()
       .references(() => codes.id, { onDelete: "cascade" }),
     ipHash: text("ip_hash").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true })
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
-      .defaultNow(),
+      .default(nowMs),
   },
   (t) => ({
     uniqPerIp: uniqueIndex("reports_code_ip_unique").on(t.codeId, t.ipHash),
   }),
 );
 
-// Rate limiting only. Rows older than 7 days are deleted by the cleanup loop.
-export const rateEvents = pgTable(
+// Rate limiting only. Rows older than 7 days are deleted by the cleanup run.
+export const rateEvents = sqliteTable(
   "rate_events",
   {
-    id: serial("id").primaryKey(),
+    id: integer("id").primaryKey({ autoIncrement: true }),
     ipHash: text("ip_hash").notNull(),
     action: text("action").notNull(),
-    createdAt: timestamp("created_at", { withTimezone: true })
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
-      .defaultNow(),
+      .default(nowMs),
   },
   (t) => ({
-    lookupIdx: index("rate_events_lookup_idx").on(
-      t.ipHash,
-      t.action,
-      t.createdAt,
-    ),
+    lookupIdx: index("rate_events_lookup_idx").on(t.ipHash, t.action, t.createdAt),
   }),
 );
 
-export const speedReports = pgTable(
+export const speedReports = sqliteTable(
   "speed_reports",
   {
-    id: serial("id").primaryKey(),
-    city: varchar("city", { length: 100 }).notNull(),
-    state: varchar("state", { length: 2 }).notNull(),
+    id: integer("id").primaryKey({ autoIncrement: true }),
+    city: text("city").notNull(),
+    state: text("state").notNull(),
     downMbps: real("down_mbps").notNull(),
     upMbps: real("up_mbps").notNull(),
     pingMs: real("ping_ms").notNull(),
     timeBucket: text("time_bucket").notNull(),
-    device: varchar("device", { length: 100 }),
-    source: varchar("source", { length: 50 }).notNull().default("cape.rip"),
+    device: text("device"),
+    source: text("source").notNull().default("cape.rip"),
     lat: real("lat"), // Rounded to 2 decimal places
     lng: real("lng"), // Rounded to 2 decimal places
-    createdAt: timestamp("created_at", { withTimezone: true })
+    createdAt: integer("created_at", { mode: "timestamp_ms" })
       .notNull()
-      .defaultNow(),
+      .default(nowMs),
     fingerprint: text("fingerprint"), // IP hash
     status: text("status").notNull().default("active"),
   },

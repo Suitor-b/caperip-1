@@ -94,10 +94,10 @@ export const POST: RequestHandler = async (event) => {
 
   const fingerprint = ipHashFor(event);
   const recent = await db
-    .select({ count: sql<number>`count(*)::int` })
+    .select({ count: sql<number>`count(*)` })
     .from(speedReports)
     .where(
-      sql`${speedReports.fingerprint} = ${fingerprint} AND ${speedReports.createdAt} > now() - interval '1 hour'`,
+      sql`${speedReports.fingerprint} = ${fingerprint} AND ${speedReports.createdAt} > (strftime('%s', 'now', '-1 hour') * 1000)`,
     );
   if (recent[0].count > 0) throw error(429, "one speed report per hour");
 

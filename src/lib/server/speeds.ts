@@ -10,7 +10,9 @@ export const MIN_INDEXABLE_REPORTS = 5;
 
 export const FINGERPRINT_RETENTION_DAYS = 30;
 
-const RECENT = sql`created_at > now() - interval '${sql.raw(String(RECENT_WINDOW_MONTHS))} months'`;
+const RECENT = sql`created_at > (strftime('%s', 'now', ${sql.raw(
+  `'-${RECENT_WINDOW_MONTHS} months'`,
+)}) * 1000)`;
 
 let cache: { data: CityStats[]; at: number } | null = null;
 let inflight: Promise<CityStats[]> | null = null;
@@ -21,23 +23,23 @@ function refresh(): Promise<CityStats[]> {
     .select({
       city: speedReports.city,
       state: speedReports.state,
-      count: sql<number>`count(*)::int`,
-      recentCount: sql<number>`count(*) filter (where ${RECENT})::int`,
-      allDown: sql<number>`round(avg(down_mbps))::int`,
-      allUp: sql<number>`round(avg(up_mbps))::int`,
-      allPing: sql<number>`round(avg(ping_ms))::int`,
+      count: sql<number>`count(*)`,
+      recentCount: sql<number>`coalesce(sum(case when ${RECENT} then 1 else 0 end), 0)`,
+      allDown: sql<number>`cast(round(avg(down_mbps)) as integer)`,
+      allUp: sql<number>`cast(round(avg(up_mbps)) as integer)`,
+      allPing: sql<number>`cast(round(avg(ping_ms)) as integer)`,
       recentDown: sql<
         number | null
-      >`round(avg(down_mbps) filter (where ${RECENT}))::int`,
+      >`cast(round(avg(case when ${RECENT} then down_mbps end)) as integer)`,
       recentUp: sql<
         number | null
-      >`round(avg(up_mbps) filter (where ${RECENT}))::int`,
+      >`cast(round(avg(case when ${RECENT} then up_mbps end)) as integer)`,
       recentPing: sql<
         number | null
-      >`round(avg(ping_ms) filter (where ${RECENT}))::int`,
-      lat: sql<number | null>`avg(lat)::real`,
-      lng: sql<number | null>`avg(lng)::real`,
-      updatedAt: sql<string>`to_char(max(created_at) at time zone 'utc', 'YYYY-MM-DD')`,
+      >`cast(round(avg(case when ${RECENT} then ping_ms end)) as integer)`,
+      lat: sql<number | null>`avg(lat)`,
+      lng: sql<number | null>`avg(lng)`,
+      updatedAt: sql<string>`strftime('%Y-%m-%d', max(created_at) / 1000, 'unixepoch')`,
     })
     .from(speedReports)
     .where(eq(speedReports.status, "active"))
@@ -78,10 +80,12 @@ export async function topCities(): Promise<CityStats[]> {
 }
 
 export async function clearOldFingerprints(): Promise<void> {
-  await db.execute(
+  await db.run(
     sql`UPDATE speed_reports SET fingerprint = NULL
         WHERE fingerprint IS NOT NULL
-          AND created_at < now() - interval '${sql.raw(String(FINGERPRINT_RETENTION_DAYS))} days'`,
+          AND created_at < (strftime('%s', 'now', ${sql.raw(
+            `'-${FINGERPRINT_RETENTION_DAYS} days'`,
+          )}) * 1000)`,
   );
 }
 

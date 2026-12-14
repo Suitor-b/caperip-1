@@ -1,9 +1,6 @@
 import type { Handle } from "@sveltejs/kit";
-import { startCleanupLoop } from "$lib/server/cleanup";
-import { bootstrapSchema } from "$lib/server/db/bootstrap";
-import { startStatusRefresh } from "$lib/server/status";
-
-let ready: Promise<void> | null = null;
+import { runCleanupIfDue } from "$lib/server/cleanup";
+import { bindDb } from "$lib/server/db";
 
 const CACHEABLE = /^\/(about|referral-codes|compare|speeds)/;
 
@@ -20,14 +17,8 @@ function blogRedirect(pathname: string): string | null {
   return (m[1] && BLOG_REDIRECTS[m[1]]) || "/about";
 }
 
-async function boot(): Promise<void> {
-  await bootstrapSchema();
-  startCleanupLoop();
-  startStatusRefresh();
-}
-
 export const handle: Handle = async ({ event, resolve }) => {
-  // answered before boot so these never wait on the database
+  // answered before we touch the database
   const moved = blogRedirect(event.url.pathname);
   if (moved) {
     return new Response(null, {
@@ -36,13 +27,15 @@ export const handle: Handle = async ({ event, resolve }) => {
     });
   }
 
-  if (!ready) {
-    ready = boot().catch((err) => {
-      ready = null;
-      throw err;
-    });
-  }
-  await ready;
+  const platform = event.platform;
+  const d1 = platform?.env?.DB;
+  if (!d1) throw new Error("D1 binding DB is missing");
+  bindDb(d1);
+
+  // Workers have no long-lived timers; run the 15-minute sweep on the next
+  // request instead. Overlapping isolates are harmless (deletes are idempotent).
+  const ctx = (platform as unknown as { ctx?: { waitUntil(p: Promise<unknown>): void } } | undefined)?.ctx;
+  ctx?.waitUntil(runCleanupIfDue());
 
   const response = await resolve(event);
 

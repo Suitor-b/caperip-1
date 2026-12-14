@@ -1,12 +1,17 @@
-.PHONY: dev check deploy-worker
+.PHONY: dev check deploy deploy-worker migrate
 
-up-dev:
-	@docker compose -f compose.dev.yml up -d --wait
-	@trap 'docker compose -f compose.dev.yml down' EXIT; trap : INT; npm run dev
+dev:
+	npm run dev
 
 check:
 	npm run format
 	npm run check
+
+migrate:
+	npm run db:migrate:remote
+
+deploy:
+	npm run deploy
 
 deploy-worker:
 	cd worker && npx wrangler deploy

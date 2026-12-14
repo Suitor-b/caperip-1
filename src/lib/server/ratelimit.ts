@@ -47,7 +47,8 @@ export async function checkAndConsume(
 }
 
 export async function pruneRateEvents(): Promise<void> {
-  await db.execute(
-    sql`DELETE FROM rate_events WHERE created_at < now() - interval '7 days'`,
+  await db.run(
+    sql`DELETE FROM rate_events
+        WHERE created_at < (strftime('%s', 'now', '-7 days') * 1000)`,
   );
 }

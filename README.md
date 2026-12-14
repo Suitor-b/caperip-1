@@ -9,43 +9,130 @@ Not affiliated with, endorsed by, or operated by Cape Cellular.
 - **Codes** — anyone can submit their referral code to a shared pool. Visitors see one at a time, picked at random and weighted by how often each has been shown, so less-seen codes come up first. Every code expires after 7 days.
 - **Speeds** — runs a real download/upload/latency test against a Cloudflare Worker that only answers requests originating on Cape's network. Results are signed by the worker so the browser can't fabricate numbers.
 - **Compare** — pricing and feature comparison against the major US carriers.
-- **Status** — mirrors Cape's PagerDuty status page. A snapshot refreshes on a timer in the background, so pages never wait on the upstream.
+- **Status** — mirrors Cape's PagerDuty status page. The snapshot is cached at the edge for a minute, so pages never wait on the upstream.
 - **About** — a plain-English rundown of what Cape is, what it costs, and what the privacy features actually do.
 
 ## Stack
 
-- SvelteKit 2 (Svelte 5 runes)
+- SvelteKit 2 (Svelte 5 runes) on **Cloudflare Workers**
 - Tailwind 4
-- Postgres via Drizzle
-- Cloudflare Worker for speed tests
+- **Cloudflare D1** (SQLite) via Drizzle
+- Cloudflare Worker for speed tests (`worker/`, deployed separately)
 
-## Development
+> This fork replaces the original Node adapter + Postgres stack with the Cloudflare Workers runtime and D1. There is no long-running Node server and no `DATABASE_URL`.
 
-Requires Node 22+ and Docker.
+## Deploy to Cloudflare
 
-```sh
-cp .env.example .env
-openssl rand -hex 32   # put this in IP_HASH_SECRET
-openssl rand -hex 32   # and this in COOKIE_SECRET
-npm install
-make up-dev            # starts Postgres in Docker, then the dev server
-```
+### 1. Prerequisites
 
-`make check` runs the formatter and type checker.
+- A Cloudflare account
+- Node 22+
+- `npx wrangler login` (or set `CLOUDFLARE_API_TOKEN` / `CLOUDFLARE_ACCOUNT_ID`)
 
-## Schema changes
-
-`src/lib/server/db/schema.ts` is the source of truth. Migrations are generated from it and applied on boot.
+### 2. Create the D1 database
 
 ```sh
-# 1. edit src/lib/server/db/schema.ts
-npm run db:generate    # writes drizzle/NNNN_name.sql
-# 2. commit the migration with the schema change, then deploy
+npx wrangler d1 create caperip
 ```
 
-The app runs pending migrations on the first request after a cold start. To apply them by hand instead, `DATABASE_URL=... npm run db:migrate`.
+Copy the `database_id` it prints into `wrangler.jsonc` (replace the all-zero
+placeholder).
 
-Speed tests need the Cloudflare Worker in `worker/`, so they are hidden unless `PUBLIC_SPEEDTEST_URL` points at a deployed one. Everything else works without it. The worker also refuses any request that doesn't originate on Cape's network, so the test itself can only be exercised from a Cape connection.
+### 3. Set secrets
+
+```sh
+npx wrangler secret put IP_HASH_SECRET      # openssl rand -hex 32
+npx wrangler secret put COOKIE_SECRET       # openssl rand -hex 32
+```
+
+Optional:
+
+```sh
+npx wrangler secret put TURNSTILE_SECRET_KEY
+npx wrangler secret put INDEXNOW_KEY
+npx wrangler secret put PUBLIC_SPEEDTEST_URL   # e.g. https://speed.cape.rip
+```
+
+`PUBLIC_SPEEDTEST_URL` is also read at build time for the CSP `connect-src`;
+set it in the build environment too (see the GitHub Actions workflow).
+
+### 4. Apply migrations and deploy
+
+```sh
+npm ci
+npm run db:migrate:remote
+npm run deploy
+```
+
+`npm run deploy` builds the SvelteKit app and runs `wrangler deploy`. The first
+deploy gives you a `*.workers.dev` URL. Add a custom domain under
+**Workers & Pages → caperip → Settings → Domains & Routes**.
+
+### Deploy from GitHub
+
+Two options:
+
+- **GitHub Actions** — `.github/workflows/deploy-cloudflare.yml` runs on pushes
+  to `main`. Add repository secrets `CLOUDFLARE_API_TOKEN`,
+  `CLOUDFLARE_ACCOUNT_ID`, and optionally `PUBLIC_SPEEDTEST_URL`.
+- **Cloudflare Workers Builds** — connect the repository in the Cloudflare
+  dashboard, set the build command to `npm run build` and the deploy command to
+  `npx wrangler deploy`. Run `npm run db:migrate:remote` once (or from CI)
+  before the first deploy.
+
+If a deploy fails because the D1 `database_id` is still the placeholder, repeat
+step 2.
+
+## Local development
+
+```sh
+cp .env.example .dev.vars     # fill in IP_HASH_SECRET and COOKIE_SECRET
+npm ci
+npm run db:migrate:local
+npm run dev
+```
+
+`npm run dev` runs Vite with Wrangler's local bindings (D1 included). The local
+D1 database lives under `.wrangler/`. To test the production worker locally:
+
+```sh
+npm run cf:dev
+```
+
+### Schema changes
+
+`src/lib/server/db/schema.ts` is the source of truth.
+
+```sh
+npm run db:generate       # writes drizzle/NNNN_name.sql
+npm run db:migrate:local  # apply locally
+npm run db:migrate:remote # apply to the deployed D1 database
+```
+
+Commit the generated migration with the schema change.
+
+## Background work on Workers
+
+Workers have no durable timers. The 15-minute cleanup (expired codes, old rate
+events, 30-day fingerprint clearing) runs opportunistically via
+`ctx.waitUntil` on the first request after the interval. The status snapshot is
+cached in the edge Cache API for 60 seconds. Both are idempotent, so overlapping
+isolates are safe.
+
+## Speed test worker
+
+The speed test needs the Cloudflare Worker in `worker/`:
+
+```sh
+cd worker
+npx wrangler secret put RECEIPT_SECRET
+npx wrangler deploy
+```
+
+Update `ALLOWED_ORIGINS` in `worker/wrangler.toml` to your deployed origin
+(e.g. `https://cape.rip,https://caperip.example.workers.dev`), and point
+`PUBLIC_SPEEDTEST_URL` at the worker. The worker only accepts requests from
+Cape's ASN, so the test can only be exercised from a Cape connection.
 
 ## Privacy
 
